@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>LitVM GuestBook</title>
+
+    <!-- Ethers.js -->
+    <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #071923;
+            color: white;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 800px;
+            margin: auto;
+            padding: 50px 0;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 35px;
+        }
+
+        .header h1 {
+            font-size: 42px;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            color: #8aa7b5;
+            font-size: 17px;
+        }
+
+        .network {
+            display: inline-block;
+            padding: 8px 15px;
+            border: 1px solid #24566a;
+            border-radius: 20px;
+            color: #67d5ff;
+            font-size: 13px;
+            margin-top: 10px;
+        }
+
+        .card {
+            background: #0d2530;
+            border: 1px solid #214958;
+            border-radius: 18px;
+            padding: 25px;
+            margin-bottom: 25px;
+        }
+
+        button {
+            border: none;
+            border-radius: 10px;
+            padding: 13px 20px;
+            font-size: 15px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        #connectButton {
+            background: #48c7f4;
+            color: #06151c;
+            width: 100%;
+        }
+
+        #connectButton:hover {
+            opacity: 0.85;
+        }
+
+        textarea {
+            width: 100%;
+            height: 120px;
+            resize: none;
+            background: #071923;
+            color: white;
+            border: 1px solid #315766;
+            border-radius: 10px;
+            padding: 15px;
+            font-size: 16px;
+            outline: none;
+            margin-bottom: 12px;
+        }
+
+        textarea:focus {
+            border-color: #48c7f4;
+        }
+
+        #postButton {
+            background: #48c7f4;
+            color: #06151c;
+            width: 100%;
+        }
+
+        #postButton:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .wallet {
+            text-align: center;
+            color: #8aa7b5;
+            margin-top: 12px;
+            word-break: break-all;
+        }
+
+        .message {
+            border-top: 1px solid #294b58;
+            padding: 20px 0;
+        }
+
+        .message:first-child {
+            border-top: none;
+        }
+
+        .message-text {
+            font-size: 18px;
+            margin-bottom: 10px;
+        }
+
+        .message-address {
+            font-size: 13px;
+            color: #67d5ff;
+            word-break: break-all;
+        }
+
+        .message-time {
+            font-size: 12px;
+            color: #718b96;
+            margin-top: 6px;
+        }
+
+        #status {
+            text-align: center;
+            margin: 15px 0;
+            color: #8aa7b5;
+            min-height: 20px;
+        }
+
+        .count {
+            text-align: center;
+            color: #8aa7b5;
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="header">
+        <h1>LitVM GuestBook</h1>
+
+        <p>
+            Leave a message permanently on the LitVM blockchain.
+        </p>
+
+        <div class="network">
+            LitVM LiteForge Testnet
+        </div>
+    </div>
+
+    <div class="card">
+
+        <button id="connectButton">
+            Connect OKX Wallet
+        </button>
+
+        <div class="wallet" id="walletAddress">
+            Wallet not connected
+        </div>
+
+    </div>
+
+    <div class="card">
+
+        <textarea
+            id="messageInput"
+            maxlength="280"
+            placeholder="Write your message..."
+        ></textarea>
+
+        <button id="postButton" disabled>
+            Post Message
+        </button>
+
+        <div id="status"></div>
+
+    </div>
+
+    <div class="card">
+
+        <h2>Messages</h2>
+
+        <div class="count" id="messageCount">
+            Loading messages...
+        </div>
+
+        <div id="messages">
+        </div>
+
+    </div>
+
+</div>
+
+
+<script>
+
+    // ==========================================
+    // LITVM SETTINGS
+    // ==========================================
+
+    const CONTRACT_ADDRESS =
+        "0x1579084cd2df13b75B842b0BFD8D1e37171405d4";
+
+    const LITVM_CHAIN_ID = 4441;
+
+    const LITVM_NETWORK = {
+        chainId: "0x1159",
+        chainName: "LitVM LiteForge Testnet",
+        nativeCurrency: {
+            name: "zkLTC",
+            symbol: "zkLTC",
+            decimals: 18
+        },
+        rpcUrls: [
+            "https://liteforge.rpc.caldera.xyz/http"
+        ],
+        blockExplorerUrls: [
+            "https://liteforge.explorer.caldera.xyz"
+        ]
+    };
+
+
+    // ==========================================
+    // SMART CONTRACT ABI
+    // ==========================================
+
+    const CONTRACT_ABI = [
+
+        "function postMessage(string calldata _text) external",
+
+        "function getMessageCount() external view returns (uint256)",
+
+        "function getMessage(uint256 _index) external view returns (address sender, string memory text, uint256 timestamp)"
+
+    ];
+
+
+    // ==========================================
+    // VARIABLES
+    // ==========================================
+
+    let provider;
+    let signer;
+    let contract;
+
+
+    // ==========================================
+    // HTML ELEMENTS
+    // ==========================================
+
+    const connectButton =
+        document.getElementById("connectButton");
+
+    const postButton =
+        document.getElementById("postButton");
+
+    const messageInput =
+        document.getElementById("messageInput");
+
+    const walletAddress =
+        document.getElementById("walletAddress");
+
+    const status =
+        document.getElementById("status");
+
+    const messages =
+        document.getElementById("messages");
+
+    const messageCount =
+        document.getElementById("messageCount");
+
+
+    // ==========================================
+    // CONNECT WALLET
+    // ==========================================
+
+    connectButton.addEventListener("click", connectWallet);
+
+
+    async function connectWallet() {
+
+        try {
+
+            if (!window.ethereum) {
+
+                alert(
+                    "No Web3 wallet detected. Please install OKX Wallet."
+                );
+
+                return;
+            }
+
+
+            status.innerText =
+                "Connecting wallet...";
+
+
+            // Ask wallet to switch to LitVM
+            try {
+
+                await window.ethereum.request({
+
+                    method: "wallet_switchEthereumChain",
+
+                    params: [
+                        {
+                            chainId: "0x1159"
+                        }
+                    ]
+
+                });
+
+            } catch (switchError) {
+
+                // Network doesn't exist in wallet
+                if (switchError.code === 4902) {
+
+                    await window.ethereum.request({
+
+                        method: "wallet_addEthereumChain",
+
+                        params: [LITVM_NETWORK]
+
+                    });
+
+                } else {
+
+                    throw switchError;
+
+                }
+
+            }
+
+
+            provider =
+                new ethers.BrowserProvider(
+                    window.ethereum
+                );
+
+
+            signer =
+                await provider.getSigner();
+
+
+            const address =
+                await signer.getAddress();
+
+
+            contract =
+                new ethers.Contract(
+                    CONTRACT_ADDRESS,
+                    CONTRACT_ABI,
+                    signer
+                );
+
+
+            walletAddress.innerText =
+                "Connected: " + address;
+
+
+            connectButton.innerText =
+                "Wallet Connected ✓";
+
+
+            connectButton.disabled = true;
+
+
+            postButton.disabled = false;
+
+
+            status.innerText =
+                "Connected to LitVM ✓";
+
+
+            await loadMessages();
+
+        }
+
+        catch (error) {
+
+            console.error(error);
+
+            status.innerText =
+                "Connection failed: " +
+                (error.shortMessage || error.message);
+
+        }
+
+    }
+
+
+    // ==========================================
+    // POST MESSAGE
+    // ==========================================
+
+    postButton.addEventListener(
+    "click",
+    sendMessage
+
+    );
+
+
+    async function sendMessage() {
+
+        const text =
+            messageInput.value.trim();
+
+
+        if (!text) {
+
+            alert("Please write a message first.");
+
+            return;
+
+        }
+
+
+        if (text.length > 280) {
+
+            alert(
+                "Message must be 280 characters or less."
+            );
+
+            return;
+
+        }
+
+
+        try {
+
+            postButton.disabled = true;
+
+            status.innerText =
+                "Waiting for wallet confirmation...";
+
+
+            const transaction =
+                await contract.postMessage(text);
+
+
+            status.innerText =
+                "Transaction submitted. Waiting for confirmation...";
+
+
+            await transaction.wait();
+
+
+            status.innerText =
+                "Message successfully posted to LitVM! ✓";
+
+
+            messageInput.value = "";
+
+
+            await loadMessages();
+
+        }
+
+        catch (error) {
+
+            console.error(error);
+
+            status.innerText =
+                "Transaction failed: " +
+                (error.shortMessage || error.message);
+
+        }
+
+
+        postButton.disabled = false;
+
+    }
+
+
+    // ==========================================
+    // LOAD MESSAGES
+    // ==========================================
+async function loadMessages() {
+    try {
+        const count = await contract.getMessageCount();
+
+        console.log("Total messages:", count.toString());
+
+        for (let i = 0; i < Number(count); i++) {
+            const message = await contract.getMessage(i);
+
+            console.log("Message", i, {
+                sender: message[0],
+                text: message[1],
+                timestamp: message[2].toString()
+            });
+        }
+
+    } catch (error) {
+        console.error("Error loading messages:", error);
+    }
+}
+    async function loadMessages() {
+
+        try {
+
+            if (!provider) {
+
+                provider =
+                    new ethers.JsonRpcProvider(
+                        "https://liteforge.rpc.caldera.xyz/http"
+                    );
+
+            }
+
+
+            const readContract =
+                new ethers.Contract(
+                    CONTRACT_ADDRESS,
+                    CONTRACT_ABI,
+                    provider
+                );
+
+
+            const count =
+                await readContract.getMessageCount();
+
+
+            const total =
+                Number(count);
+
+
+            messageCount.innerText =
+                total + " message" +
+                (total === 1 ? "" : "s");
+
+
+            messages.innerHTML = "";
+
+
+            if (total === 0) {
+
+                messages.innerHTML =
+                    "<p>No messages yet. Be the first!</p>";
+
+                return;
+
+            }
+
+
+            // Show newest messages first
+
+            for (
+                let i = total - 1;
+                i >= 0;
+                i--
+            ) {
+
+                const message =
+                    await readContract.getMessage(i);
+
+
+                const sender =
+                    message[0];
+
+                const text =
+                    message[1];
+
+                const timestamp =
+                    Number(message[2]);
+
+
+                const date =
+                    new Date(
+                        timestamp * 1000
+                    );
+
+
+                const messageDiv =
+                    document.createElement("div");
+
+
+                messageDiv.className =
+                    "message";
+
+
+                const textDiv =
+                    document.createElement("div");
+
+                textDiv.className =
+                    "message-text";
+
+                textDiv.innerText =
+                    text;
+
+
+                const addressDiv =
+                    document.createElement("div");
+
+                addressDiv.className =
+                    "message-address";
+
+                addressDiv.innerText =
+                    sender;
+
+
+                const timeDiv =
+                    document.createElement("div");
+
+                timeDiv.className =
+                    "message-time";
+
+                timeDiv.innerText =
+                    date.toLocaleString();
+
+
+                messageDiv.appendChild(
+                    textDiv
+                );
+
+                messageDiv.appendChild(
+                    addressDiv
+                );
+
+                messageDiv.appendChild(
+                    timeDiv
+                );
+
+
+                messages.appendChild(
+                    messageDiv
+                );
+
+            }
+
+        }
+
+        catch (error) {
+
+            console.error(error);
+
+            messageCount.innerText =
+                "Unable to load messages.";
+
+        }
+
+    }
+
+
+    // ==========================================
+    // INITIAL LOAD
+    // ==========================================
+
+    loadMessages();
+
+
+</script>
+
+</body>
+</html>
